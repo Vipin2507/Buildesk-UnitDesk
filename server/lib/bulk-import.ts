@@ -743,6 +743,7 @@ async function importBookings(
   opts: { dryRun: boolean; user: AuthUser },
 ) {
   const outcomes: RowOutcome[] = [];
+  const seenNumbers = new Set<string>();
   for (let i = 0; i < rows.length; i++) {
     const row = rows[i];
     const rowNum = i + 2;
@@ -772,12 +773,29 @@ async function importBookings(
     }
     const wantedNumber = cell(row, "booking_number");
     if (wantedNumber) {
-      const exists = await prisma.booking.findUnique({ where: { bookingNumber: wantedNumber } });
+      const seenKey = wantedNumber.toLowerCase();
+      if (seenNumbers.has(seenKey)) {
+        outcomes.push({
+          row: rowNum,
+          status: "skipped",
+          message: `Booking ${wantedNumber} is repeated in this sheet`,
+          key: wantedNumber,
+        });
+        continue;
+      }
+      seenNumbers.add(seenKey);
+      const exists = await prisma.booking.findUnique({
+        where: { bookingNumber: wantedNumber },
+        include: {
+          unit: { select: { unitNumber: true } },
+          project: { select: { code: true, name: true } },
+        },
+      });
       if (exists) {
         outcomes.push({
           row: rowNum,
           status: "skipped",
-          message: `Booking ${wantedNumber} already exists`,
+          message: `Booking ${wantedNumber} already exists on ${exists.project.code} · ${exists.unit.unitNumber}`,
           key: wantedNumber,
         });
         continue;

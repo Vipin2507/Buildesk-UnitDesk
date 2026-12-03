@@ -1,6 +1,6 @@
 import type { NextFunction, Request, Response } from "express";
 import { platformPrisma } from "../lib/platform-prisma.ts";
-import { defaultPrisma, runWithPrisma } from "../lib/prisma.ts";
+import { defaultPrisma, runWithPrisma, type PrismaStore } from "../lib/prisma.ts";
 import { getTenantPrisma, tenantDbPath } from "../lib/tenant-prisma.ts";
 import { HttpError } from "../lib/http.ts";
 
@@ -21,6 +21,8 @@ declare global {
     interface Request {
       tenant?: TenantContext | null;
       tenantSlug?: string | null;
+      /** Captured before multipart parsers, which can drop AsyncLocalStorage. */
+      tenantStore?: PrismaStore;
     }
   }
 }
@@ -56,7 +58,9 @@ export async function resolveTenant(req: Request, res: Response, next: NextFunct
       }
       req.tenant = null;
       req.tenantSlug = null;
-      return runWithPrisma({ client: defaultPrisma, dbPath: "" }, () => next());
+      const legacyStore: PrismaStore = { client: defaultPrisma, dbPath: "" };
+      req.tenantStore = legacyStore;
+      return runWithPrisma(legacyStore, () => next());
     }
 
     const account = await platformPrisma.clientAccount.findUnique({
@@ -98,11 +102,18 @@ export async function resolveTenant(req: Request, res: Response, next: NextFunct
     };
     req.tenantSlug = account.slug;
 
-    const client = getTenantPrisma(account.slug);
-    return runWithPrisma({ client, dbPath: tenantDbPath(account.slug) }, () => next());
+    const store: PrismaStore = { client: getTenantPrisma(account.slug), dbPath: tenantDbPath(account.slug) };
+    req.tenantStore = store;
+    return runWithPrisma(store, () => next());
   } catch (err) {
     next(err);
   }
+}
+
+/** Re-bind the tenant DB after middleware that leaves the async context (e.g. file upload). */
+export function runInTenant<T>(req: Request, fn: () => Promise<T>): Promise<T> {
+  if (!req.tenantStore) return fn();
+  return Promise.resolve(runWithPrisma(req.tenantStore, fn));
 }
 
 export function effectiveLimits(req: Request) {

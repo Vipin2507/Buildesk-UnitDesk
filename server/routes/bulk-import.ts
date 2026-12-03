@@ -4,6 +4,7 @@ import { z } from "zod";
 import { asyncHandler, HttpError } from "../lib/http.ts";
 import { requirePermission } from "../lib/access.ts";
 import { requireUser } from "../middleware/auth.ts";
+import { runInTenant } from "../middleware/tenant.ts";
 import {
   fileBufferToCsv,
   getKindMeta,
@@ -112,10 +113,12 @@ bulkImportRouter.post(
       .safeParse(req.body);
     if (!parsed.success) throw new HttpError(422, "csv text required");
 
-    const result = await runImport(kind, parsed.data.csv, {
-      dryRun: parsed.data.dryRun ?? false,
-      user,
-    });
+    const result = await runInTenant(req, () =>
+      runImport(kind, parsed.data.csv, {
+        dryRun: parsed.data.dryRun ?? false,
+        user,
+      }),
+    );
     res.json(result);
   }),
 );
@@ -154,7 +157,7 @@ bulkImportRouter.post(
       throw new HttpError(400, err instanceof Error ? err.message : "Could not read sheet");
     }
 
-    const result = await runImport(kind, csvText, { dryRun, user });
+    const result = await runInTenant(req, () => runImport(kind, csvText, { dryRun, user }));
     res.json({ ...result, sheetName: sheetNameFor(kind) });
   }),
 );
