@@ -1,4 +1,4 @@
-import { Boxes, Database, Handshake, Settings, Shield, Upload } from "lucide-react";
+import { Boxes, Handshake, Settings, Shield, Upload } from "lucide-react";
 import { NavLink, Outlet } from "react-router-dom";
 import { cn } from "@/lib/cn";
 import { tenantPath } from "@/lib/tenant";
@@ -9,7 +9,6 @@ const tabDefs = [
   { path: "/settings/masters", label: "Masters", icon: Boxes },
   { path: "/settings/users", label: "Users & Roles", icon: Shield },
   { path: "/settings/bulk-upload", label: "Bulk Upload", icon: Upload },
-  { path: "/settings/database", label: "Database", icon: Database },
 ] as const;
 
 export function SettingsWorkspace() {

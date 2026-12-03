@@ -8,6 +8,7 @@ import {
   HandCoins,
   LayoutDashboard,
   Percent,
+  Trash2,
   Wallet,
 } from "lucide-react";
 import { useMemo, useRef, useState } from "react";
@@ -37,7 +38,7 @@ import { PageHeader } from "@/components/shared/page-header";
 import { PageWrap } from "@/components/shared/page-wrap";
 import { StatusPill } from "@/components/shared/status-pill";
 import { Button } from "@/components/ui/button";
-import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { useChartColors } from "@/hooks/use-chart-colors";
@@ -47,6 +48,7 @@ import { cn } from "@/lib/cn";
 import { formatDate, inr } from "@/lib/format";
 import { EASE, prefersReducedMotion, staggerDelay } from "@/lib/motion";
 import { qk } from "@/lib/query-keys";
+import { useAuthStore } from "@/stores/auth";
 
 type ScheduleRow = {
   id: string;
@@ -181,6 +183,8 @@ export function BookingDetailPage() {
   const { id } = useParams();
   const navigate = useNavigate();
   const qc = useQueryClient();
+  const canDelete = useAuthStore((s) => Boolean(s.user?.isSuperAdmin || s.user?.permissions.includes("cancel")));
+  const [deleteOpen, setDeleteOpen] = useState(false);
   const colors = useChartColors();
   const reduced = prefersReducedMotion();
   const { data: paymentModes } = useMasterOptions("paymentMode");
@@ -329,6 +333,19 @@ export function BookingDetailPage() {
     onError: (err) => toast.error(err instanceof ApiError ? err.message : "Failed"),
   });
 
+  const removeBooking = useMutation({
+    mutationFn: () => api.del(`/api/bookings/${id}`),
+    onSuccess: () => {
+      toast.success("Booking deleted · unit is available");
+      void qc.invalidateQueries({ queryKey: ["bookings"] });
+      void qc.invalidateQueries({ queryKey: ["inventory"] });
+      void qc.invalidateQueries({ queryKey: ["units"] });
+      void qc.invalidateQueries({ queryKey: ["customers"] });
+      navigate(data?.projectId ? `/projects/${data.projectId}/bookings` : "/projects");
+    },
+    onError: (err) => toast.error(err instanceof ApiError ? err.message : "Could not delete booking"),
+  });
+
   function openPay(appliesTo: "customer" | "partner" = "customer", amount?: number) {
     setPay((p) => ({
       ...p,
@@ -365,6 +382,11 @@ export function BookingDetailPage() {
               {data.status !== "cancelled" ? (
                 <Button size="sm" variant="destructive" onClick={() => setStatus.mutate("cancelled")}>
                   Cancel
+                </Button>
+              ) : null}
+              {canDelete ? (
+                <Button size="sm" variant="outline" onClick={() => setDeleteOpen(true)}>
+                  <Trash2 className="h-3.5 w-3.5" /> Delete
                 </Button>
               ) : null}
             </div>
@@ -1041,6 +1063,31 @@ export function BookingDetailPage() {
           />
         </CardSoft>
       </div>
+
+      <Dialog open={deleteOpen} onOpenChange={setDeleteOpen}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Delete {data?.bookingNumber}?</DialogTitle>
+            <DialogDescription>
+              Removes this booking and frees {data?.bookingNumber}. Flat {data?.unit.unitNumber} goes back to
+              available. You can upload that booking number again.
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter>
+            <Button size="sm" variant="outline" onClick={() => setDeleteOpen(false)}>
+              Keep booking
+            </Button>
+            <Button
+              size="sm"
+              variant="destructive"
+              disabled={removeBooking.isPending}
+              onClick={() => removeBooking.mutate()}
+            >
+              {removeBooking.isPending ? "Deleting…" : "Delete booking"}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
 
       <Dialog open={payOpen} onOpenChange={setPayOpen}>
         <DialogContent>

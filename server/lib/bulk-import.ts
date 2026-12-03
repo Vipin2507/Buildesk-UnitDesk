@@ -371,10 +371,17 @@ export function fileBufferToCsv(
 
 async function nextBookingNumber() {
   const year = new Date().getFullYear();
-  const count = await prisma.booking.count({
-    where: { bookingNumber: { startsWith: `BK-${year}-` } },
+  const prefix = `BK-${year}-`;
+  const rows = await prisma.booking.findMany({
+    where: { bookingNumber: { startsWith: prefix } },
+    select: { bookingNumber: true },
   });
-  return `BK-${year}-${String(count + 1).padStart(4, "0")}`;
+  let max = 0;
+  for (const row of rows) {
+    const n = Number(row.bookingNumber.slice(prefix.length));
+    if (Number.isFinite(n) && n > max) max = n;
+  }
+  return `${prefix}${String(max + 1).padStart(4, "0")}`;
 }
 
 async function findProject(companyCode: string, projectCode: string) {
@@ -786,16 +793,13 @@ async function importBookings(
       seenNumbers.add(seenKey);
       const exists = await prisma.booking.findUnique({
         where: { bookingNumber: wantedNumber },
-        include: {
-          unit: { select: { unitNumber: true } },
-          project: { select: { code: true, name: true } },
-        },
+        include: { unit: { select: { unitNumber: true } } },
       });
       if (exists) {
         outcomes.push({
           row: rowNum,
           status: "skipped",
-          message: `Booking ${wantedNumber} already exists on ${exists.project.code} · ${exists.unit.unitNumber}`,
+          message: `Booking ${wantedNumber} already exists on unit ${exists.unit.unitNumber}. Delete that booking to reuse this number.`,
           key: wantedNumber,
         });
         continue;

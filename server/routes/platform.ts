@@ -20,10 +20,13 @@ import {
   moveWorkspaceEmail,
   registerWorkspaceEmail,
 } from "../lib/workspace-email.ts";
+import { platformDatabaseRouter } from "./platform-database.ts";
 
 type AccountWithPlan = ClientAccount & { plan: Plan };
 
 export const platformRouter = Router();
+
+platformRouter.use("/accounts/:accountId/database", platformAuthRequired, platformDatabaseRouter);
 
 const slugSchema = z
   .string()

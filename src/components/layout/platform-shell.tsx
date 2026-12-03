@@ -1,6 +1,7 @@
 import {
   Building2,
   CreditCard,
+  Database,
   LayoutDashboard,
   LogOut,
   Menu,
@@ -18,6 +19,7 @@ import { usePlatformAuthStore } from "@/stores/platform-auth";
 const nav = [
   { to: "/admin", end: true, label: "Overview", icon: LayoutDashboard },
   { to: "/admin/accounts", label: "Accounts", icon: Building2 },
+  { to: "/admin/database", label: "Database", icon: Database },
   { to: "/admin/plans", label: "Plans", icon: CreditCard },
   { to: "/admin/operators", label: "Operators", icon: Users },
   { to: "/admin/settings", label: "Settings", icon: Settings },

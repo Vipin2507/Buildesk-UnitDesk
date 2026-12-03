@@ -655,6 +655,41 @@ bookingsRouter.get(
   }),
 );
 
+bookingsRouter.delete(
+  "/:id",
+  asyncHandler(async (req, res) => {
+    const user = requireUser(req);
+    requirePermission(user, "cancel");
+    const existing = await prisma.booking.findUnique({
+      where: { id: String(req.params.id) },
+      select: { id: true, bookingNumber: true, projectId: true, unitId: true },
+    });
+    if (!existing) throw new HttpError(404, "Booking not found");
+    await assertProjectAccess(user, existing.projectId, { unitId: existing.unitId });
+
+    await prisma.$transaction(async (tx) => {
+      await tx.booking.delete({ where: { id: existing.id } });
+      const stillBooked = await tx.booking.count({
+        where: { unitId: existing.unitId, status: { not: "cancelled" } },
+      });
+      if (stillBooked === 0) {
+        await tx.unit.update({ where: { id: existing.unitId }, data: { status: "available" } });
+      }
+    });
+
+    await audit({
+      actorId: user.id,
+      actorName: user.name,
+      action: "booking.delete",
+      entityType: "booking",
+      entityId: existing.id,
+      projectId: existing.projectId,
+      meta: { bookingNumber: existing.bookingNumber },
+    });
+    res.json({ ok: true, bookingNumber: existing.bookingNumber });
+  }),
+);
+
 bookingsRouter.patch(
   "/:id/status",
   validate(z.object({ status: z.enum(["booked", "hold", "cancelled", "confirmed"]) })),

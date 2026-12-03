@@ -1,4 +1,4 @@
-import { useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { AnimatePresence, motion } from "framer-motion";
 import {
   ArrowDownUp,
@@ -8,14 +8,17 @@ import {
   Download,
   HandCoins,
   Handshake,
+  MoreHorizontal,
   Plus,
   Search,
   ShoppingBag,
+  Trash2,
   Wallet,
   X,
 } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
+import { toast } from "sonner";
 import { CountUp } from "@/components/shared/count-up";
 import { DataTable } from "@/components/shared/data-table";
 import { EmptyState } from "@/components/shared/empty-state";
@@ -23,12 +26,27 @@ import { PageHeader } from "@/components/shared/page-header";
 import { PageWrap } from "@/components/shared/page-wrap";
 import { StatusPill } from "@/components/shared/status-pill";
 import { Button } from "@/components/ui/button";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
-import { api, type ListResponse } from "@/lib/api";
+import { api, ApiError, type ListResponse } from "@/lib/api";
 import { cn } from "@/lib/cn";
 import { formatDate, inr } from "@/lib/format";
 import { EASE, prefersReducedMotion, staggerDelay } from "@/lib/motion";
 import { qk } from "@/lib/query-keys";
+import { useAuthStore } from "@/stores/auth";
 
 type Booking = {
   id: string;
@@ -181,7 +199,10 @@ function MoneyKpi({
 export function BookingsListPage() {
   const { id: projectId } = useParams();
   const navigate = useNavigate();
+  const qc = useQueryClient();
   const reduced = prefersReducedMotion();
+  const canDelete = useAuthStore((s) => Boolean(s.user?.isSuperAdmin || s.user?.permissions.includes("cancel")));
+  const [deleteTarget, setDeleteTarget] = useState<Booking | null>(null);
 
   const [search, setSearch] = useState("");
   const [debouncedSearch, setDebouncedSearch] = useState("");
@@ -243,6 +264,20 @@ export function BookingsListPage() {
         sort: sort === "date" ? undefined : sort,
         dir: sortDir,
       }),
+  });
+
+  const removeBooking = useMutation({
+    mutationFn: (row: Booking) => api.del(`/api/bookings/${row.id}`),
+    onSuccess: (_res, row) => {
+      toast.success(`${row.bookingNumber} deleted · ${row.unit.unitNumber} is available`);
+      setDeleteTarget(null);
+      void qc.invalidateQueries({ queryKey: ["bookings"] });
+      void qc.invalidateQueries({ queryKey: ["inventory"] });
+      void qc.invalidateQueries({ queryKey: ["units"] });
+      void qc.invalidateQueries({ queryKey: ["customers"] });
+      void qc.invalidateQueries({ queryKey: ["dashboard"] });
+    },
+    onError: (err) => toast.error(err instanceof ApiError ? err.message : "Could not delete booking"),
   });
 
   const rows = useMemo(() => {
@@ -666,10 +701,65 @@ export function BookingsListPage() {
                 cell: (r) => r.channelPartner?.name ?? "—",
               },
               { key: "status", header: "Status", cell: (r) => <StatusPill status={r.status} /> },
+              {
+                key: "actions",
+                header: "",
+                className: "w-10",
+                cell: (r) =>
+                  canDelete ? (
+                    <DropdownMenu>
+                      <DropdownMenuTrigger asChild>
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="icon"
+                          className="h-7 w-7"
+                          onClick={(e) => e.stopPropagation()}
+                        >
+                          <MoreHorizontal className="h-3.5 w-3.5" />
+                        </Button>
+                      </DropdownMenuTrigger>
+                      <DropdownMenuContent align="end" onClick={(e) => e.stopPropagation()}>
+                        <DropdownMenuItem
+                          className="text-destructive focus:text-destructive"
+                          onClick={() => setDeleteTarget(r)}
+                        >
+                          <Trash2 className="mr-2 h-3.5 w-3.5" />
+                          Delete booking
+                        </DropdownMenuItem>
+                      </DropdownMenuContent>
+                    </DropdownMenu>
+                  ) : null,
+              },
             ]}
           />
         </motion.div>
       </AnimatePresence>
+
+      <Dialog open={Boolean(deleteTarget)} onOpenChange={(open) => !open && setDeleteTarget(null)}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Delete {deleteTarget?.bookingNumber}?</DialogTitle>
+            <DialogDescription>
+              Removes this booking and frees the number. Flat {deleteTarget?.unit.unitNumber} goes back to
+              available. Payments and documents on this booking are removed.
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter>
+            <Button size="sm" variant="outline" onClick={() => setDeleteTarget(null)}>
+              Keep booking
+            </Button>
+            <Button
+              size="sm"
+              variant="destructive"
+              disabled={removeBooking.isPending}
+              onClick={() => deleteTarget && removeBooking.mutate(deleteTarget)}
+            >
+              {removeBooking.isPending ? "Deleting…" : "Delete booking"}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </PageWrap>
   );
 }

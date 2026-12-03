@@ -112,7 +112,7 @@ function StaffAppRoutes() {
         <Route path="masters" element={<MastersPage />} />
         <Route path="users" element={<UsersPage />} />
         <Route path="bulk-upload" element={<BulkUploadPage />} />
-        <Route path="database" element={<DatabasePage />} />
+        <Route path="database" element={<Navigate to=".." replace />} />
       </Route>
       <Route path="channel-partners" element={<Navigate to="settings/channel-partners" replace />} />
       <Route path="channel-partners/:id" element={<ChannelPartnerRedirect />} />
@@ -141,6 +141,7 @@ export default function App() {
               <Route path="plans" element={<PlatformPlansPage />} />
               <Route path="operators" element={<PlatformOperatorsPage />} />
               <Route path="settings" element={<PlatformSettingsPage />} />
+              <Route path="database" element={<DatabasePage />} />
             </Route>
           </Route>
 

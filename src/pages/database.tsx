@@ -33,10 +33,10 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
-import { api, apiFetch, ApiError, type ListResponse } from "@/lib/api";
-import { qk } from "@/lib/query-keys";
-import { useAuthStore } from "@/stores/auth";
+import { ApiError, type ListResponse } from "@/lib/api";
+import { platformApi } from "@/lib/platform-api";
 import { cn } from "@/lib/cn";
+import { getPlatformToken, usePlatformAuthStore } from "@/stores/platform-auth";
 
 type BackupRow = {
   id: string;
@@ -84,9 +84,11 @@ function formatWhen(iso: string) {
   }
 }
 
-async function downloadBackupFile(name: string) {
-  const res = await apiFetch(
-    `/api/database/backups/${encodeURIComponent(name)}/download`,
+async function downloadBackupFile(accountId: string, name: string) {
+  const token = getPlatformToken();
+  const res = await fetch(
+    `/api/platform/accounts/${accountId}/database/backups/${encodeURIComponent(name)}/download`,
+    { headers: token ? { Authorization: `Bearer ${token}` } : {} },
   );
   if (!res.ok) {
     let message = "Download failed";
@@ -110,37 +112,44 @@ async function downloadBackupFile(name: string) {
 }
 
 export function DatabasePage() {
-  const user = useAuthStore((s) => s.user);
+  const operator = usePlatformAuthStore((s) => s.user);
   const qc = useQueryClient();
+  const [accountId, setAccountId] = useState("");
   const [restoreTarget, setRestoreTarget] = useState<BackupRow | null>(null);
   const [restorePassword, setRestorePassword] = useState("");
   const [clearOpen, setClearOpen] = useState(false);
   const [clearPassword, setClearPassword] = useState("");
   const [clearConfirm, setClearConfirm] = useState("");
 
-  const isSuper = Boolean(user?.isSuperAdmin);
+  const accountsQ = useQuery({
+    queryKey: ["platform", "accounts", "database-picker"],
+    queryFn: () => platformApi.get<ListResponse<{ id: string; name: string; slug: string }>>("/api/platform/accounts?pageSize=100"),
+    enabled: Boolean(operator),
+  });
+  const accounts = accountsQ.data?.data ?? [];
+  const selected = accounts.find((a) => a.id === accountId) ?? null;
+  const base = accountId ? `/api/platform/accounts/${accountId}/database` : "";
 
   const statusQ = useQuery({
-    queryKey: qk.databaseStatus,
-    queryFn: () => api.get<DbStatus>("/api/database/status"),
-    enabled: isSuper,
+    queryKey: ["platform", "database", accountId, "status"],
+    queryFn: () => platformApi.get<DbStatus>(`${base}/status`),
+    enabled: Boolean(accountId),
     refetchInterval: 30_000,
   });
 
   const backupsQ = useQuery({
-    queryKey: qk.databaseBackups,
-    queryFn: () => api.get<ListResponse<BackupRow>>("/api/database/backups"),
-    enabled: isSuper,
+    queryKey: ["platform", "database", accountId, "backups"],
+    queryFn: () => platformApi.get<ListResponse<BackupRow>>(`${base}/backups`),
+    enabled: Boolean(accountId),
     refetchInterval: 30_000,
   });
 
   const invalidate = () => {
-    qc.invalidateQueries({ queryKey: qk.databaseStatus });
-    qc.invalidateQueries({ queryKey: qk.databaseBackups });
+    qc.invalidateQueries({ queryKey: ["platform", "database", accountId] });
   };
 
   const createBackup = useMutation({
-    mutationFn: () => api.post<BackupRow>("/api/database/backups"),
+    mutationFn: () => platformApi.post<BackupRow>(`${base}/backups`),
     onSuccess: (row) => {
       toast.success(`Backup created · ${row.name}`);
       invalidate();
@@ -150,20 +159,20 @@ export function DatabasePage() {
 
   const restore = useMutation({
     mutationFn: () =>
-      api.post(`/api/database/backups/${encodeURIComponent(restoreTarget!.id)}/restore`, {
+      platformApi.post(`${base}/backups/${encodeURIComponent(restoreTarget!.id)}/restore`, {
         password: restorePassword,
       }),
     onSuccess: () => {
-      toast.success("Database restored — reloading…");
+      toast.success("Database restored");
       setRestoreTarget(null);
       setRestorePassword("");
-      setTimeout(() => window.location.assign("/"), 800);
+      invalidate();
     },
     onError: (err) => fail(err, "Restore failed"),
   });
 
   const removeBackup = useMutation({
-    mutationFn: (id: string) => api.del(`/api/database/backups/${encodeURIComponent(id)}`),
+    mutationFn: (id: string) => platformApi.del(`${base}/backups/${encodeURIComponent(id)}`),
     onSuccess: () => {
       toast.success("Backup deleted");
       invalidate();
@@ -173,7 +182,7 @@ export function DatabasePage() {
 
   const clearDb = useMutation({
     mutationFn: () =>
-      api.post<{ ok: boolean; usersKept: number }>("/api/database/clear", {
+      platformApi.post<{ ok: boolean; usersKept: number }>(`${base}/clear`, {
         password: clearPassword,
         confirm: "CLEAR",
       }),
@@ -183,17 +192,15 @@ export function DatabasePage() {
       setClearPassword("");
       setClearConfirm("");
       invalidate();
-      qc.clear();
-      setTimeout(() => window.location.assign("/"), 900);
     },
     onError: (err) => fail(err, "Clear failed"),
   });
 
-  if (!isSuper) {
+  if (!operator) {
     return (
-      <PageWrap>
+      <PageWrap className="p-0">
         <PageHeader title="Database" subtitle="Backup, restore & data wipe" />
-        <EmptyState icon={Database} title="Super Admin only — database management is restricted" />
+        <EmptyState icon={Database} title="Sign in to the platform admin to manage client databases" />
       </PageWrap>
     );
   }
@@ -202,17 +209,33 @@ export function DatabasePage() {
   const backups = backupsQ.data?.data ?? [];
 
   return (
-    <PageWrap>
+    <PageWrap className="p-0">
       <PageHeader
         title="Database management"
-        subtitle="Daily backups, restore, download · clear business data while keeping users"
+        subtitle={
+          selected
+            ? `${selected.name} · ${selected.slug} — this account’s database only`
+            : "Choose a client account. Each backup, restore, and clear applies only to that workspace."
+        }
         actions={
-          <div className="flex flex-wrap gap-1.5">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <select
+              className="h-8 max-w-[16rem] rounded-md border bg-card px-2 text-xs"
+              value={accountId}
+              onChange={(e) => setAccountId(e.target.value)}
+            >
+              <option value="">Select account</option>
+              {accounts.map((a) => (
+                <option key={a.id} value={a.id}>
+                  {a.name} · {a.slug}
+                </option>
+              ))}
+            </select>
             <Button
               size="sm"
               variant="outline"
               onClick={() => invalidate()}
-              disabled={statusQ.isFetching}
+              disabled={!accountId || statusQ.isFetching}
             >
               <RefreshCw className={cn("h-3.5 w-3.5", statusQ.isFetching && "animate-spin")} />
               Refresh
@@ -220,7 +243,7 @@ export function DatabasePage() {
             <Button
               size="sm"
               onClick={() => createBackup.mutate()}
-              disabled={createBackup.isPending}
+              disabled={!accountId || createBackup.isPending}
             >
               <HardDrive className="h-3.5 w-3.5" />
               {createBackup.isPending ? "Backing up…" : "Backup now"}
@@ -347,7 +370,7 @@ export function DatabasePage() {
                     <DropdownMenuContent align="end">
                       <DropdownMenuItem
                         onClick={() =>
-                          downloadBackupFile(r.name)
+                          downloadBackupFile(accountId, r.name)
                             .then(() => toast.success("Download started"))
                             .catch((err) => fail(err, "Download failed"))
                         }
@@ -418,10 +441,10 @@ export function DatabasePage() {
             <DialogDescription>
               Replaces the live database with{" "}
               <span className="font-medium text-foreground">{restoreTarget?.name}</span>. Enter your
-              admin password to confirm.
+              platform password to confirm.
             </DialogDescription>
           </DialogHeader>
-          <Field label="Admin password">
+          <Field label="Platform password">
             <Input
               type="password"
               className="h-8"
@@ -467,7 +490,7 @@ export function DatabasePage() {
             <DialogTitle>Clear database</DialogTitle>
             <DialogDescription>
               This permanently deletes all business data. User accounts and roles stay. Type{" "}
-              <span className="font-semibold text-foreground">CLEAR</span> and enter your password.
+              <span className="font-semibold text-foreground">CLEAR</span> and enter your platform password.
             </DialogDescription>
           </DialogHeader>
           <Field label='Type CLEAR to confirm'>
@@ -478,7 +501,7 @@ export function DatabasePage() {
               placeholder="CLEAR"
             />
           </Field>
-          <Field label="Admin password">
+          <Field label="Platform password">
             <Input
               type="password"
               className="h-8"

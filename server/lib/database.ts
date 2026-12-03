@@ -32,7 +32,9 @@ export function resolveDbPath() {
 }
 
 export function backupsDir() {
-  const dir = path.resolve(ROOT, "prisma", "backups");
+  const base = path.basename(resolveDbPath()).replace(/\.db$/i, "") || "default";
+  const safe = base.replace(/[^a-zA-Z0-9_-]/g, "") || "default";
+  const dir = path.resolve(ROOT, "prisma", "backups", safe);
   fs.mkdirSync(dir, { recursive: true });
   return dir;
 }
@@ -319,10 +321,25 @@ let schedulerStarted = false;
 export function startBackupScheduler(intervalMs = 60 * 60 * 1000) {
   if (schedulerStarted) return;
   schedulerStarted = true;
-  const tick = () => {
-    ensureDailyBackup().catch((err) => console.error("daily backup", err));
+  const tick = async () => {
+    try {
+      const { platformPrisma } = await import("./platform-prisma.ts");
+      const { getTenantPrisma, tenantDbPath } = await import("./tenant-prisma.ts");
+      const { runWithPrisma } = await import("./prisma.ts");
+      const accounts = await platformPrisma.clientAccount.findMany({
+        select: { slug: true },
+      });
+      for (const account of accounts) {
+        if (!fs.existsSync(tenantDbPath(account.slug))) continue;
+        await runWithPrisma(
+          { client: getTenantPrisma(account.slug), dbPath: tenantDbPath(account.slug) },
+          () => ensureDailyBackup(),
+        );
+      }
+    } catch (err) {
+      console.error("daily backup", err);
+    }
   };
-  // Run shortly after boot, then hourly
-  setTimeout(tick, 15_000);
-  setInterval(tick, intervalMs);
+  setTimeout(() => void tick(), 15_000);
+  setInterval(() => void tick(), intervalMs);
 }
